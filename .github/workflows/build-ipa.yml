@@ -1,0 +1,55 @@
+name: Build unsigned IPA
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/build-ipa.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  ipa:
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install XcodeGen
+        run: brew install xcodegen
+      - name: Generate project
+        run: xcodegen generate
+      - name: Build for physical iPhone (unsigned)
+        shell: bash
+        run: |
+          set -euo pipefail
+          xcodebuild -project Headform.xcodeproj -scheme Headform \
+            -destination 'generic/platform=iOS' -configuration Release \
+            -derivedDataPath "$RUNNER_TEMP/headform-build" \
+            PRODUCT_BUNDLE_IDENTIFIER=com.ligl.headform.validation \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build
+      - name: Package and verify IPA
+        shell: bash
+        run: |
+          set -euo pipefail
+          app="$RUNNER_TEMP/headform-build/Build/Products/Release-iphoneos/Headform.app"
+          test -d "$app"
+          test -f "$app/Headform"
+          /usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Info.plist"
+          /usr/libexec/PlistBuddy -c 'Print :MinimumOSVersion' "$app/Info.plist"
+          file "$app/Headform"
+          mkdir -p "$RUNNER_TEMP/headform-ipa/Payload" "$GITHUB_WORKSPACE/dist"
+          ditto "$app" "$RUNNER_TEMP/headform-ipa/Payload/Headform.app"
+          cd "$RUNNER_TEMP/headform-ipa"
+          zip -qry "$GITHUB_WORKSPACE/dist/Headform-unsigned.ipa" Payload
+          unzip -tq "$GITHUB_WORKSPACE/dist/Headform-unsigned.ipa"
+          cd "$GITHUB_WORKSPACE/dist"
+          shasum -a 256 Headform-unsigned.ipa > Headform-unsigned.ipa.sha256
+      - name: Upload IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: Headform-unsigned-IPA
+          path: dist/
+          if-no-files-found: error
+          retention-days: 14
