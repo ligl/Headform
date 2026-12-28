@@ -1,0 +1,41 @@
+workflows:
+  headform-unsigned-ipa:
+    name: Headform unsigned iPhone IPA
+    instance_type: mac_mini_m2
+    max_build_duration: 30
+    environment:
+      xcode: latest
+    scripts:
+      - name: Generate Xcode project
+        script: |
+          set -euo pipefail
+          if ! command -v xcodegen >/dev/null; then
+            brew install xcodegen
+          fi
+          xcodegen generate
+      - name: Build for physical iPhone (unsigned)
+        script: |
+          set -euo pipefail
+          xcodebuild -project Headform.xcodeproj -scheme Headform \
+            -destination 'generic/platform=iOS' -configuration Release \
+            -derivedDataPath "$CM_BUILD_DIR/build/headform" \
+            PRODUCT_BUNDLE_IDENTIFIER=com.ligl.headform.validation \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build
+      - name: Package and verify IPA
+        script: |
+          set -euo pipefail
+          app="$CM_BUILD_DIR/build/headform/Build/Products/Release-iphoneos/Headform.app"
+          test -f "$app/Headform"
+          /usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Info.plist"
+          /usr/libexec/PlistBuddy -c 'Print :MinimumOSVersion' "$app/Info.plist"
+          file "$app/Headform"
+          mkdir -p "$CM_BUILD_DIR/build/ipa/Payload" "$CM_BUILD_DIR/dist"
+          ditto "$app" "$CM_BUILD_DIR/build/ipa/Payload/Headform.app"
+          cd "$CM_BUILD_DIR/build/ipa"
+          zip -qry "$CM_BUILD_DIR/dist/Headform-unsigned.ipa" Payload
+          unzip -tq "$CM_BUILD_DIR/dist/Headform-unsigned.ipa"
+          cd "$CM_BUILD_DIR/dist"
+          shasum -a 256 Headform-unsigned.ipa > Headform-unsigned.ipa.sha256
+    artifacts:
+      - dist/Headform-unsigned.ipa
+      - dist/Headform-unsigned.ipa.sha256
